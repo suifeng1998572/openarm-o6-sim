@@ -62,6 +62,8 @@ def rot(axis, pos):
 def initial_stickers():
     out = []
     for name, (ax, sign, colour) in FACES.items():
+        normal = [0, 0, 0]
+        normal[ax] = sign
         for u in (-1, 0, 1):
             for v in (-1, 0, 1):
                 p = [0, 0, 0]
@@ -69,7 +71,8 @@ def initial_stickers():
                 other = [i for i in range(3) if i != ax]
                 p[other[0]] = u
                 p[other[1]] = v
-                out.append({"pos": tuple(p), "normal": tuple(p), "colour": colour, "face": name})
+                out.append({"pos": tuple(p), "normal": tuple(normal),
+                            "colour": colour, "face": name})
     return out
 
 
@@ -102,14 +105,28 @@ def face_grid(stickers, face):
     """3x3 colour names for one face, in the face texture's own u/v frame."""
     ax, sign, _ = FACES[face]
     u_ax, v_ax = FACE_UV[face]
+    normal = [0, 0, 0]
+    normal[ax] = sign
     grid = [["?" for _ in range(3)] for _ in range(3)]
     for s in stickers:
-        if s["pos"][ax] != sign or s["normal"] != tuple(s["pos"]):
+        if s["pos"][ax] != sign or s["normal"] != tuple(normal):
             continue
         cu = sum(s["pos"][i] * u_ax[i] for i in range(3))
         cv = sum(s["pos"][i] * v_ax[i] for i in range(3))
         grid[1 - int(round(cv))][1 + int(round(cu))] = s["colour"]
     return grid
+
+
+def check_valid(stickers):
+    """A legal cube state keeps every cubie together: corners have 3 stickers at
+    one position, edges 2, centres 1, and each colour appears exactly 9 times."""
+    from collections import Counter
+    per_pos = Counter(s["pos"] for s in stickers)
+    want = {3: 8, 2: 12, 1: 6}          # 8 corners, 12 edges, 6 centres
+    got = Counter(per_pos.values())
+    counts = Counter(s["colour"] for s in stickers)
+    ok = got == want and all(c == 9 for c in counts.values()) and len(counts) == 6
+    return ok, got, dict(counts)
 
 
 def write_face_texture(grid, path, size=512, gap=12):
@@ -156,12 +173,11 @@ def main() -> int:
     rng = np.random.default_rng(args.seed)
     stickers = scramble(initial_stickers(), args.moves, rng)
     truth = {f: face_grid(stickers, f) for f in FACE_ORDER}
-    counts = {}
-    for s in stickers:
-        counts[s["colour"]] = counts.get(s["colour"], 0) + 1
-    ok = all(c == 9 for c in counts.values()) and len(counts) == 6
-    print(f"scrambled with {args.moves} moves (seed {args.seed}); "
-          f"colour counts {sorted(counts.values())} -> {'valid' if ok else 'INVALID'}")
+    ok, per_pos, counts = check_valid(stickers)
+    print(f"scrambled with {args.moves} moves (seed {args.seed})")
+    print(f"  cubie sticker counts {dict(per_pos)} (want 3:8 corners, 2:12 edges, 1:6 centres)")
+    print(f"  colour counts {sorted(counts.values())}")
+    print(f"  -> {'valid cube state' if ok else 'INVALID'}")
 
     # textures + scene file
     tmp = os.path.join(SIM, "out", "rubik_tmp")
