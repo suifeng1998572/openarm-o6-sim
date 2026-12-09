@@ -57,13 +57,21 @@ def main() -> int:
         return 0
 
     want = {}
+    joints = hand_joints("left")
     for item in args.set:
         k, v = item.split("=")
-        k = k if k.startswith(PRE) else PRE + k
-        if k not in [n for n in hand_joints("left")]:
-            print(f"unknown joint: {k}")
+        short = k.replace(PRE, "")
+        cands = [j for j in joints if j == PRE + short]
+        if not cands:                                  # allow "middle_mcp" for "middle_mcp_pitch"
+            cands = [j for j in joints if j.replace(PRE, "").startswith(short)]
+        if not cands:
+            print(f"unknown joint: {short}")
+            print("available:", ", ".join(j.replace(PRE, "") for j in joints))
             return 1
-        want[k] = float(v)
+        if len(cands) > 1:
+            print(f"'{short}' matches several joints: {[c.replace(PRE,'') for c in cands]}")
+            return 1
+        want[cands[0]] = float(v)
 
     print("joint angles set (rad / deg):")
     for k, v in want.items():
@@ -83,8 +91,8 @@ def main() -> int:
         d.qpos[cq:cq + 7] = [d.xpos[base][0] + 0.09, d.xpos[base][1], d.xpos[base][2], 1, 0, 0, 0]
         mujoco.mj_forward(m, d)
 
-    import mujoco.viewer
-    with mujoco.viewer.launch_passive(m, d) as viewer:
+    import mujoco.viewer as mjv
+    with mjv.launch_passive(m, d) as viewer:
         viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = True
         viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTFORCE] = True
         hand = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{PRE}hand_base_link")
