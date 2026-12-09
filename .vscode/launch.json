@@ -1,0 +1,54 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "sim: check (no GUI)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/sim.py",
+      "args": ["--check"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "env": { "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8" }
+    },
+    {
+      "name": "sim: viewer",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/sim.py",
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "env": { "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8" }
+    },
+    {
+      "name": "sim: demo (viewer + scripted motion)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/sim.py",
+      "args": ["--demo"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "env": { "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8" }
+    },
+    {
+      "name": "demo: render PNG/GIF (headless)",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/demo.py",
+      "args": ["--camera", "front"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "env": { "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8" }
+    },
+    {
+      "name": "grasp: single trial + record",
+      "type": "debugpy",
+      "request": "launch",
+      "program": "${workspaceFolder}/scripts/grasp_sim.py",
+      "args": ["--single", "--record"],
+      "console": "integratedTerminal",
+      "cwd": "${workspaceFolder}",
+      "env": { "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8" }
+    }
+  ]
+}
