@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Build a scrambled Rubik's cube in MuJoCo, read its colours back, and score it.
+"""Build a Rubik's cube in MuJoCo, read its colours back, and score the reading.
 
-    python scripts/rubik_read.py                 # 12 random moves
+    python scripts/rubik_read.py                 # solved cube (one colour per face)
+    python scripts/rubik_read.py --moves 12      # scrambled by 12 legal turns
     python scripts/rubik_read.py --moves 20 --seed 3
-    python scripts/rubik_read.py --moves 0       # solved cube
 
 Pipeline
 --------
@@ -166,7 +166,8 @@ def classify(rgb):
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--moves", type=int, default=12, help="random quarter turns")
+    ap.add_argument("--moves", type=int, default=0,
+                    help="random quarter turns; 0 = solved cube (one colour per face)")
     ap.add_argument("--seed", type=int, default=0)
     args = ap.parse_args()
 
