@@ -1,0 +1,266 @@
+#!/usr/bin/env python3
+"""Watch the thumb+middle table pinch in a MuJoCo window.
+
+    python scripts/watch_pinch_table.py                 # loop: close, lift, put back
+    python scripts/watch_pinch_table.py --phi 135       # palm-down variant
+    python scripts/watch_pinch_table.py --cube 50 --once
+
+Keys inside the window:
+    space  pause / resume
+    r      restart
+    q      quit (or just close the window)
+
+Window controls: left-drag rotate, right-drag translate, wheel zoom.
+
+Two rules this script encodes (both learned the hard way, see
+docs/o6_pinch_geometry.md section 4):
+
+* ``solve_ik()`` writes ``qpos``.  Use it only to *teleport* the arm when nothing
+  is grasped; for any motion while holding, restore qpos and ramp ``ctrl``.
+* Never re-write the finger joints' ``qpos`` while the cube is gripped: it makes
+  the fingers infinitely stiff and the cube gets pinned instead of carried.
+"""
+import argparse
+import os
+import sys
+import time
+
+import numpy as np
+import mujoco
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+SIM = os.path.dirname(HERE)
+sys.path.insert(0, HERE)
+
+from openarm_o6 import OpenArmO6  # noqa: E402
+from ik import solve_ik  # noqa: E402
+import pinch_reach as R  # noqa: E402
+
+PRE = "left_lh_"
+TABLE_Z = 0.35
+HAND_KEYS = ("yaw", "pitch", "ip", "mcp", "dip")
+
+
+def pose_hand(m, d, yaw, pitch, ip, mcp, dip, others=0.0):
+    vals = {f"{PRE}thumb_cmc_yaw": yaw, f"{PRE}thumb_cmc_pitch": pitch, f"{PRE}thumb_ip": ip,
+            f"{PRE}middle_mcp_pitch": mcp, f"{PRE}middle_dip": dip}
+    for f in ("index", "ring", "pinky"):
+        for seg in ("mcp_pitch", "dip"):
+            lo, hi = m.joint(f"{PRE}{f}_{seg}").range
+            vals[f"{PRE}{f}_{seg}"] = lo + (hi - lo) * others
+    for n, q in vals.items():
+        j = m.joint(n)
+        d.qpos[m.jnt_qposadr[j.id]] = q
+        d.ctrl[int(np.where(m.actuator_trnid[:, 0] == j.id)[0][0])] = q
+
+
+class Demo:
+    def __init__(self, cube=57.0, phi=90.0, theta=90.0, yaw=1.28, pitch=0.28,
+                 ip=0.0, mcp=1.12, dip=0.0, squeeze=0.15, lift=0.06):
+        self.robot = OpenArmO6(os.path.join(SIM, "mjcf", "grasp_cube.xml"))
+        self.m, self.d = self.robot.model, self.robot.data
+        self.half = cube / 2000.0          # cube is given in mm
+        self.m.geom_size[self.m.geom("cube_geom").id, :3] = [self.half] * 3
+        self.arm_idx = [self.m.jnt_qposadr[self.m.joint(f"openarm_left_joint{k}").id]
+                        for k in range(1, 8)]
+        self.hand = dict(yaw=yaw, pitch=pitch, ip=ip, mcp=mcp, dip=dip)
+        self.squeeze = squeeze
+        self.lift = lift
+        self.paused = lambda: False
+        self.rec = None
+
+        t, mm = R.thumb_tip(yaw, pitch, ip), R.middle_tip(mcp, dip)
+        self.gap = float(np.linalg.norm(t - mm))
+        u = (t - mm) / self.gap
+        axis = np.array([np.cos(np.deg2rad(theta)), np.sin(np.deg2rad(theta)), 0.0])
+        self.Rh = R.axis_angle(axis, np.deg2rad(phi)) @ R._align(u, axis)
+        self.mid = 0.5 * (t + mm) / 1000.0
+        self.cube_c = np.array([0.30, 0.06, TABLE_Z + self.half])
+        self.grasp = self.cube_c - self.Rh @ self.mid
+        self.rest = np.array([0.391, 0.197, 0.482])      # home hand-base position
+        self.place_cube()
+
+    # -- basics ---------------------------------------------------------- #
+    def place_cube(self):
+        cq = int(self.m.jnt_qposadr[self.m.joint("cube_free").id])
+        self.d.qpos[cq:cq + 3] = self.cube_c
+        self.d.qpos[cq + 3:cq + 7] = [1, 0, 0, 0]
+        self.d.qvel[:] = 0
+        mujoco.mj_forward(self.m, self.d)
+
+    def reset(self):
+        self.robot.reset("home")
+        self.place_cube()
+
+    def settle(self, seconds, viewer=None):
+        n = int(seconds / self.m.opt.timestep)
+        for _ in range(n):
+            mujoco.mj_step(self.m, self.d)
+            self.record()
+            if viewer is not None:
+                viewer.sync()
+            while self.paused():
+                time.sleep(0.01)
+
+    def record(self):
+        if self.rec is not None:
+            self.rec.append(self.d.qpos.copy())
+
+    def teleport(self, target, scale):
+        """Jump the arm (only when nothing is grasped): IK, write qpos + ctrl."""
+        q, err, _ = solve_ik(self.robot, "left", target, self.Rh,
+                             seed=self.robot.arm("left"), iters=600)
+        self.d.qpos[self.arm_idx] = q
+        self.robot.set_arm("left", q)
+        pose_hand(self.m, self.d, *[self.hand[k] * scale for k in HAND_KEYS])
+        mujoco.mj_forward(self.m, self.d)
+        return err
+
+    def move(self, target, seconds, scale=None, viewer=None):
+        """Ramp ctrl from the current arm pose to the IK pose for *target*.
+
+        ``scale`` poses the fingers (teleport onto ``self.hand * scale``); pass
+        None to leave the hand alone (mandatory once the cube is gripped).
+        """
+        d, m = self.d, self.m
+        q_now = d.qpos[self.arm_idx].copy()
+        q_goal, err, _ = solve_ik(self.robot, "left", target, self.Rh,
+                                  seed=q_now, iters=500)
+        d.qpos[self.arm_idx] = q_now                 # undo the IK teleport
+        self.robot.set_arm("left", q_now)
+        mujoco.mj_forward(m, d)
+        n = max(1, int(seconds / m.opt.timestep))
+        for i in range(1, n + 1):
+            self.robot.set_arm("left", q_now + (q_goal - q_now) * i / n)
+            if scale is not None:
+                pose_hand(m, d, *[self.hand[k] * scale for k in HAND_KEYS])
+            mujoco.mj_step(m, d)
+            self.record()
+            if viewer is not None:
+                viewer.sync()
+            while self.paused():
+                time.sleep(0.01)
+        return err
+
+    # -- the cycle ------------------------------------------------------- #
+    def sequence(self, viewer, speed=1.0, hold=0.35, put_back=True):
+        cb = self.m.body("cube").id
+        close_s = 1.0 + self.squeeze
+        self.teleport(self.grasp, 1.0)               # free space
+        if viewer is not None:
+            viewer.sync()
+        self.settle(0.5 * speed, viewer)
+        z0 = self.d.xpos[cb][2]
+
+        self.move(self.grasp, 0.9 * speed, scale=None, viewer=viewer)   # hold position
+        pose_hand(self.m, self.d, *[self.hand[k] * close_s for k in HAND_KEYS])  # snap close
+        self.settle(0.45 * speed, viewer)
+        self.move(self.grasp + np.array([0, 0, self.lift]), 1.2 * speed, None, viewer)
+        time.sleep(hold * speed)
+        rise = (self.d.xpos[cb][2] - z0) * 1000
+        print(f"  held: cube rose {rise:5.1f} mm", flush=True)
+
+        if put_back:
+            self.move(self.grasp, 1.2 * speed, None, viewer)
+            self.move(self.grasp, 0.6 * speed, scale=1.0, viewer=viewer)
+            self.teleport(self.rest, 1.0)
+        return rise
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser(description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--cube", type=float, default=57.0, help="cube edge, mm")
+    ap.add_argument("--phi", type=float, default=90.0, help="palm roll about the pinch axis")
+    ap.add_argument("--theta", type=float, default=90.0, help="pinch axis direction (deg)")
+    ap.add_argument("--squeeze", type=float, default=0.15)
+    ap.add_argument("--lift", type=float, default=0.06, help="lift height, m")
+    ap.add_argument("--speed", type=float, default=1.0, help="2 = twice as slow")
+    ap.add_argument("--live", action="store_true", help="step physics inside the window")
+    ap.add_argument("--once", action="store_true", help="one cycle, then hold it up")
+    args = ap.parse_args()
+
+    demo = Demo(cube=args.cube, phi=args.phi, theta=args.theta,
+                squeeze=args.squeeze, lift=args.lift)
+    print(f"tip gap {demo.gap:.1f} mm, cube {args.cube:.0f} mm, phi {args.phi:.0f}")
+    print("left-drag rotate, wheel zoom, space=pause, r=restart, q=quit", flush=True)
+
+    state = {"pause": False, "restart": False, "quit": False}
+
+    def on_key(key):
+        k = chr(key) if isinstance(key, int) else str(key)
+        if k == " ":
+            state["pause"] = not state["pause"]
+        elif k in ("r", "R"):
+            state["restart"] = True
+        elif k in ("q", "Q"):
+            state["quit"] = True
+
+    if not args.live:                       # default: record first, then replay
+        cb = demo.m.body("cube").id
+        traj = None
+        for attempt in range(1, 5):
+            demo.reset()
+            demo.rec = []
+            z0 = demo.cube_c[2]
+            rise = demo.sequence(None, speed=args.speed, put_back=not args.once)
+            print(f"  attempt {attempt}: cube rose {rise:.1f} mm", flush=True)
+            if 20.0 < rise < 90.0:
+                traj = demo.rec
+                break
+        demo.rec = None
+        if traj is None:
+            print("no stable run recorded - the contact solver is misbehaving; "
+                  "try --once or --live", flush=True)
+            return 1
+        print(f"replaying {len(traj)} frames", flush=True)
+
+    import mujoco.viewer as mjv
+    try:
+        ctx = mjv.launch_passive(demo.m, demo.d, key_callback=on_key)
+    except TypeError:                                   # older mujoco
+        ctx = mjv.launch_passive(demo.m, demo.d)
+    with ctx as viewer:
+        viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = True
+        viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTFORCE] = False
+        viewer.cam.lookat[:] = demo.cube_c + np.array([0, 0, 0.02])
+        viewer.cam.distance = 0.5
+        viewer.cam.azimuth = 205
+        viewer.cam.elevation = -12
+        demo.paused = lambda: state["pause"]
+
+        if args.live:                       # step physics in the window (may blow up)
+            if args.once:
+                demo.sequence(viewer, speed=args.speed, put_back=False)
+            else:
+                while viewer.is_running() and not state["quit"]:
+                    if state["restart"]:
+                        state["restart"] = False
+                        demo.reset()
+                    demo.sequence(viewer, speed=args.speed)
+        else:                               # replay the verified trajectory
+            while viewer.is_running() and not state["quit"]:
+                for frame in traj:
+                    if not viewer.is_running() or state["quit"]:
+                        break
+                    if state["restart"]:
+                        state["restart"] = False
+                        break
+                    while state["pause"]:
+                        viewer.sync()
+                        time.sleep(0.01)
+                    demo.d.qpos[:] = frame
+                    mujoco.mj_forward(demo.m, demo.d)
+                    viewer.sync()
+                    time.sleep(demo.m.opt.timestep)
+                if args.once:
+                    break
+        while viewer.is_running() and not state["quit"]:
+            mujoco.mj_step(demo.m, demo.d)
+            viewer.sync()
+            time.sleep(0.002)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
