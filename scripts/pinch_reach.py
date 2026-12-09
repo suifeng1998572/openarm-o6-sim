@@ -128,14 +128,10 @@ def build(yaw, pitch, ip, mcp, dip, phi=90.0, theta=90.0, cube=57.0, squeeze=0.1
     d.qvel[:] = 0
     mujoco.mj_forward(m, d)
 
-    for i in range(60):
-        robot.hold(m.opt.timestep)
-    n = int(0.7 / m.opt.timestep)
-    for i in range(1, n + 1):
-        f = 1 + squeeze * i / n
-        pose_hand(m, d, "left", yaw * f, pitch * f, ip * f, mcp * f, dip * f)
-        robot.hold(m.opt.timestep)
-    robot.hold(0.3)
+    robot.hold(0.5)                     # settle at the touch pose
+    f = 1 + squeeze
+    pose_hand(m, d, "left", yaw * f, pitch * f, ip * f, mcp * f, dip * f)
+    robot.hold(0.4)                     # squeeze
     return robot, cube_c, dict(gap=gap, ik=e_pos)
 
 
