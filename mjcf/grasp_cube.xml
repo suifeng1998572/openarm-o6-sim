@@ -92,6 +92,18 @@
     <material name="cube" rgba="0.82 0.80 0.76 1" specular="0.15" shininess="0.15"/>
     <texture name="rubik" type="2d" file="../assets/markers/rubik_face.png"/>
     <material name="rubik_cube" texture="rubik" specular="0.25" shininess="0.35"/>
+    <texture name="rubik_white" type="2d" file="../assets/markers/rubik_white.png"/>
+    <texture name="rubik_yellow" type="2d" file="../assets/markers/rubik_yellow.png"/>
+    <texture name="rubik_red" type="2d" file="../assets/markers/rubik_red.png"/>
+    <texture name="rubik_orange" type="2d" file="../assets/markers/rubik_orange.png"/>
+    <texture name="rubik_green" type="2d" file="../assets/markers/rubik_green.png"/>
+    <texture name="rubik_blue" type="2d" file="../assets/markers/rubik_blue.png"/>
+    <material name="rubik_white_m" texture="rubik_white" specular="0.3" shininess="0.4"/>
+    <material name="rubik_yellow_m" texture="rubik_yellow" specular="0.3" shininess="0.4"/>
+    <material name="rubik_red_m" texture="rubik_red" specular="0.3" shininess="0.4"/>
+    <material name="rubik_orange_m" texture="rubik_orange" specular="0.3" shininess="0.4"/>
+    <material name="rubik_green_m" texture="rubik_green" specular="0.3" shininess="0.4"/>
+    <material name="rubik_blue_m" texture="rubik_blue" specular="0.3" shininess="0.4"/>
   </asset>
   <worldbody>
     <light name="key" pos="1.2 -1.4 2.2" dir="-0.4 0.5 -0.75" directional="false" diffuse="0.9 0.9 0.9" specular="0.3 0.3 0.3" castshadow="true"/>
@@ -322,7 +334,14 @@
       <freejoint name="cube_free"/>
       <inertial pos="0 0 0" mass="0.15" diaginertia="9e-05 9e-05 9e-05"/>
       <geom name="cube_geom" type="box" size="0.03 0.03 0.03" material="cube" condim="4" friction="1.4 0.02 0.001" solref="0.004 1"/>
-      <geom name="cube_marker" type="box" size="0.025 0.025 0.0006" pos="0 0 0.031" material="aruco" contype="0" conaffinity="0"/>
+            <geom name="cube_marker" type="box" size="0.025 0.025 0.0006" pos="0 0 0.031" material="aruco" contype="0" conaffinity="0"/>
+      <!-- visual sticker faces (no collision), one per side -->
+      <geom name="face_U" type="box" size="0.0299 0.0299 0.0004" pos="0 0 0.0304" material="rubik_white_m" contype="0" conaffinity="0"/>
+      <geom name="face_D" type="box" size="0.0299 0.0299 0.0004" pos="0 0 -0.0304" material="rubik_yellow_m" contype="0" conaffinity="0"/>
+      <geom name="face_R" type="box" size="0.0299 0.0299 0.0004" pos="0.0304 0 0" quat="0.7071 0 0.7071 0" material="rubik_red_m" contype="0" conaffinity="0"/>
+      <geom name="face_L" type="box" size="0.0299 0.0299 0.0004" pos="-0.0304 0 0" quat="0.7071 0 -0.7071 0" material="rubik_orange_m" contype="0" conaffinity="0"/>
+      <geom name="face_F" type="box" size="0.0299 0.0299 0.0004" pos="0 0.0304 0" quat="0.7071 -0.7071 0 0" material="rubik_green_m" contype="0" conaffinity="0"/>
+      <geom name="face_B" type="box" size="0.0299 0.0299 0.0004" pos="0 -0.0304 0" quat="0.7071 0.7071 0 0" material="rubik_blue_m" contype="0" conaffinity="0"/>
     </body>
   </worldbody>
   <actuator>
