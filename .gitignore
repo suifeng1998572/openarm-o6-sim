@@ -9,3 +9,4 @@ __pycache__/
 debug.log
 *.log
 *.mp4
+MUJOCO_LOG.TXT
