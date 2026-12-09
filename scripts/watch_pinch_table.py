@@ -146,14 +146,13 @@ class Demo:
     def sequence(self, viewer, speed=1.0, hold=0.35, put_back=True):
         cb = self.m.body("cube").id
         close_s = 1.0 + self.squeeze
-        self.teleport(self.grasp, 1.0)               # free space
-        if viewer is not None:
-            viewer.sync()
-        self.settle(0.5 * speed, viewer)
+        open_s = 0.5
+        pre = self.grasp + np.array([0, 0, 0.12])       # 12 cm above the grasp pose
         z0 = self.d.xpos[cb][2]
 
-        self.move(self.grasp, 0.9 * speed, scale=None, viewer=viewer)   # hold position
-        pose_hand(self.m, self.d, *[self.hand[k] * close_s for k in HAND_KEYS])  # snap close
+        self.move(pre, 1.2 * speed, scale=open_s, viewer=viewer)          # home -> above
+        self.move(self.grasp, 0.8 * speed, scale=open_s, viewer=viewer)   # descend
+        pose_hand(self.m, self.d, *[self.hand[k] * close_s for k in HAND_KEYS])  # close
         self.settle(0.45 * speed, viewer)
         self.move(self.grasp + np.array([0, 0, self.lift]), 1.2 * speed, None, viewer)
         time.sleep(hold * speed)
@@ -162,8 +161,8 @@ class Demo:
 
         if put_back:
             self.move(self.grasp, 1.2 * speed, None, viewer)
-            self.move(self.grasp, 0.6 * speed, scale=1.0, viewer=viewer)
-            self.teleport(self.rest, 1.0)
+            self.move(self.grasp, 0.6 * speed, scale=open_s, viewer=viewer)
+            self.move(pre, 0.8 * speed, scale=open_s, viewer=viewer)
         return rise
 
 
