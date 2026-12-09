@@ -82,7 +82,8 @@ class ArucoLocator:
     def detect(self, frame: np.ndarray) -> dict | None:
         gray = frame if frame.ndim == 2 else cv2.cvtColor(frame, cv2.COLOR_RGB2GRAY)
         corners, ids, _ = self.detector.detectMarkers(gray)
-        if ids is None:
+        # OpenCV >= 5 returns an empty array instead of None when nothing is found.
+        if ids is None or len(ids) == 0:
             return None
         idx = int(np.argmin(np.abs(ids.ravel() - MARKER_ID)))
         img_pts = corners[idx].reshape(4, 2).astype(np.float64)

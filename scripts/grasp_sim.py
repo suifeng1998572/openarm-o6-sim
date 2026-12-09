@@ -70,10 +70,10 @@ class GraspSim:
         self.side = side
         self.cam = self.model.camera(CAMERA).id
         self.K = camera_intrinsics(self.model, self.cam, W, H)
+        self.cube_qadr = int(self.model.jnt_qposadr[self.model.joint("cube_free").id])
         self.marker_scale = self._calibrate_marker_size()
         self.locator = ArucoLocator(self.K, size=MARKER_SIZE * self.marker_scale)
         self.rng = np.random.default_rng(seed)
-        self.cube_qadr = int(self.model.jnt_qposadr[self.model.joint("cube_free").id])
         self.hand = self.model.body(f"{side}_{'lh' if side == 'left' else 'rh'}_hand_base_link").id
         self.hand_joints = [
             _hand_prefix(side) + n
@@ -159,6 +159,13 @@ class GraspSim:
         """
         import mujoco
 
+        # The "home" keyframe has no entry for the cube's free joint, so a plain
+        # reset leaves the cube at the world origin (under the table, invisible).
+        # Put it at the nominal grasp pose first, otherwise nothing is detected
+        # and the calibration silently falls back to 1.0.
+        q = self.data.qpos[self.cube_qadr:self.cube_qadr + 7]
+        q[:] = [0.30, 0.06, CUBE_CENTER_Z + 0.002, 1.0, 0.0, 0.0, 0.0]
+        self.data.qvel[:] = 0
         mujoco.mj_forward(self.model, self.data)
         probe = ArucoLocator(self.K, size=MARKER_SIZE)
         res = probe.detect(self.render())
