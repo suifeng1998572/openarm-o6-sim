@@ -173,6 +173,23 @@ class Demo:
             cmd = cmd - drift                # 补偿稳态偏差再来一次
         return err
 
+    def close_hand(self, s0, s1, seconds, viewer=None):
+        """缓慢合拢：只动 ctrl，不写 qpos —— 这样窗口里能看到手指一点点压上去。"""
+        m, d = self.m, self.d
+        names = ("thumb_cmc_yaw", "thumb_cmc_pitch", "thumb_ip",
+                 "middle_mcp_pitch", "middle_dip")
+        n = max(1, int(seconds / m.opt.timestep))
+        for i in range(1, n + 1):
+            f = s0 + (s1 - s0) * i / n
+            for k, jn in zip(HAND_KEYS, names):
+                j = m.joint(f"{PRE}{jn}")
+                d.ctrl[int(np.where(m.actuator_trnid[:, 0] == j.id)[0][0])] = self.hand[k] * f
+            mujoco.mj_step(m, d)
+            self.record()
+            if viewer is not None:
+                viewer.sync()
+        self.settle(0.3, viewer)
+
     # -- startup: back up, hang, bend the wrist, lift, drive back in ------ #
     def move_base(self, dx, seconds, viewer=None):
         """把底盘（躯干 + 两个臂基座）沿 x 平移 dx 米 —— 相当于轮子前后移动。"""
@@ -263,7 +280,7 @@ class Demo:
         land = np.linalg.norm(self.d.xpos[hb] - self.grasp) * 1000
         print(f"  落位误差 {land:4.1f} mm  （手根离计划抓取位多远；>3 mm 就可能夹空）",
               flush=True)
-        pose_hand(self.m, self.d, *[self.hand[k] * close_s for k in HAND_KEYS])  # 合拢（位置直接给到位）
+        self.close_hand(open_s, close_s, 0.8 * speed, viewer)   # 缓慢合拢（只动 ctrl）（位置直接给到位）
         self.settle(0.45 * speed, viewer)
         # 抬臂：只动臂的 ctrl，手保持合拢状态（不要碰手指 qpos）
         self.move(self.grasp + np.array([0, 0, self.lift]), 1.2 * speed, None, viewer)
@@ -296,6 +313,8 @@ def main() -> int:
                     help="垂落时手根的位置（米），覆盖默认值")
     ap.add_argument("--save", type=str, default=None, help="write the recorded joint trajectory to this .npz")
     ap.add_argument("--once", action="store_true", help="one cycle, then hold it up")
+    ap.add_argument("--trials", type=int, default=0, help="跑 N 次，统计成功率（不开窗口）")
+    ap.add_argument("--jitter", type=float, default=0.0, help="每次随机挪动方块 ±J mm")
     args = ap.parse_args()
 
     demo = Demo(cube=args.cube, phi=args.phi, theta=args.theta,
@@ -318,6 +337,28 @@ def main() -> int:
         global HANG_POS
         HANG_POS = np.array(args.hang)
         print(f"垂落位改为 {np.round(HANG_POS,3)}", flush=True)
+
+    if args.trials:
+        cb = demo.m.body("cube").id
+        cq = int(demo.m.jnt_qposadr[demo.m.joint("cube_free").id])
+        rng = np.random.default_rng(0)
+        ok, rises = 0, []
+        for i in range(args.trials):
+            demo.reset()
+            j = args.jitter / 1000.0
+            demo.d.qpos[cq] += rng.uniform(-j, j)
+            demo.d.qpos[cq + 1] += rng.uniform(-j, j)
+            demo.d.qpos[cq + 2] += rng.uniform(-j, j)
+            mujoco.mj_forward(demo.m, demo.d)
+            demo.cube_c = demo.d.qpos[cq:cq + 3].copy()
+            demo.grasp = demo.cube_c - demo.Rh @ demo.mid
+            rise = demo.sequence(None, speed=args.speed, put_back=False,
+                                 startup=args.startup)
+            rises.append(round(rise, 1))
+            ok += rise > 30
+            print(f"  第 {i+1} 次: 抬起 {rise:5.1f} mm", flush=True)
+        print(f"成功率 {ok}/{args.trials}   抬升 {rises}", flush=True)
+        return 0
 
     if not args.live:                       # default: record first, then replay
         print("先录一段物理（约 10 秒，窗口随后打开）...", flush=True)
