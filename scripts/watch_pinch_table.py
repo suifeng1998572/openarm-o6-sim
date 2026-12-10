@@ -183,6 +183,11 @@ class Demo:
             self.startup(viewer, speed)                  # 垂落 → 腕 → 小臂
         self.move(pre, 1.2 * speed, scale=open_s, viewer=viewer)          # 移到方块上方
         self.move(self.grasp, 0.8 * speed, scale=open_s, viewer=viewer)   # 垂直下降
+        self.settle(0.35 * speed, viewer)      # 等伺服收敛，不然闭合时手还在飘
+        hb = self.m.body(f"{PRE}hand_base_link").id
+        land = np.linalg.norm(self.d.xpos[hb] - self.grasp) * 1000
+        print(f"  落位误差 {land:4.1f} mm  （手根离计划抓取位多远；>3 mm 就可能夹空）",
+              flush=True)
         pose_hand(self.m, self.d, *[self.hand[k] * close_s for k in HAND_KEYS])  # 合拢（位置直接给到位）
         self.settle(0.45 * speed, viewer)
         # 抬臂：只动臂的 ctrl，手保持合拢状态（不要碰手指 qpos）
@@ -230,6 +235,7 @@ def main() -> int:
             state["quit"] = True
 
     if not args.live:                       # default: record first, then replay
+        print("先录一段物理（约 10 秒，窗口随后打开）...", flush=True)
         cb = demo.m.body("cube").id
         traj = None
         for attempt in range(1, 5):
