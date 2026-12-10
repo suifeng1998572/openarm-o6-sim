@@ -79,7 +79,7 @@ def main() -> int:
 
     import mujoco.viewer as mjv
     with mjv.launch_passive(m, d) as viewer:
-        viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = True
+        viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = False
         viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTFORCE] = False
         viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTSPLIT] = False
         viewer.cam.lookat[:] = pos

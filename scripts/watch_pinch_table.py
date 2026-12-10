@@ -288,8 +288,8 @@ def main() -> int:
     ap.add_argument("--lift", type=float, default=0.06, help="lift height, m")
     ap.add_argument("--speed", type=float, default=1.0, help="2 = twice as slow")
     ap.add_argument("--live", action="store_true", help="step physics inside the window")
-    ap.add_argument("--startup", dest="startup", action="store_true", default=True,
-                    help="从垂落姿态开始（默认）")
+    ap.add_argument("--startup", dest="startup", action="store_true", default=False,
+                    help="从垂落姿态开始（实验性：先后退 0.6 m）")
     ap.add_argument("--no-startup", dest="startup", action="store_false",
                     help="跳过垂落，直接从桌面上方接近")
     ap.add_argument("--hang", nargs=3, type=float, metavar=("X", "Y", "Z"),
@@ -353,7 +353,7 @@ def main() -> int:
     except TypeError:                                   # older mujoco
         ctx = mjv.launch_passive(demo.m, demo.d)
     with ctx as viewer:
-        viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = True
+        viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = False
         viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTFORCE] = False
         viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTSPLIT] = False
         viewer.cam.lookat[:] = demo.cube_c + np.array([0, 0, 0.02])
