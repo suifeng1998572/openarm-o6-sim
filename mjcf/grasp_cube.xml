@@ -334,6 +334,8 @@
     <geom name="table_leg1" type="box" material="table" pos="0.33 -0.20 0.165" size="0.02 0.02 0.165" condim="3"/>
     <geom name="table_leg2" type="box" material="table" pos="0.33  0.20 0.165" size="0.02 0.02 0.165" condim="3"/>
     <geom name="table_leg3" type="box" material="table" pos="0.57 -0.20 0.165" size="0.02 0.02 0.165" condim="3"/>
+    <!-- 胸口相机：双臂之间、约人胸口高度，朝下看桌面 -->
+    <camera name="chest" pos="0.10 0 0.60" xyaxes="0.287 -0.958 0 0.690 0.207 0.683" fovy="55"/>
     <geom name="table_leg4" type="box" material="table" pos="0.57  0.20 0.165" size="0.02 0.02 0.165" condim="3"/>
     <camera name="grasp" pos="0.55 -0.02 0.86" xyaxes="0.269630 0.962964 -0.000000 -0.847011 0.237163 0.475738" fovy="38.0"/>
     <body name="cube" pos="0.3 0.06 0.38" childclass="cube">

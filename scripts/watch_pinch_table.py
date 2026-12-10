@@ -38,6 +38,8 @@ SIM = os.path.dirname(HERE)
 sys.path.insert(0, HERE)
 
 from openarm_o6 import OpenArmO6  # noqa: E402
+from aruco_marker import (ArucoLocator, MARKER_SIZE, camera_intrinsics,  # noqa: E402
+                          pose_in_base)
 from ik import solve_ik  # noqa: E402
 import pinch_reach as R  # noqa: E402
 
@@ -68,6 +70,22 @@ def pose_hand(m, d, yaw, pitch, ip, mcp, dip, others=0.0):
         j = m.joint(n)
         d.qpos[m.jnt_qposadr[j.id]] = q
         d.ctrl[int(np.where(m.actuator_trnid[:, 0] == j.id)[0][0])] = q
+
+
+def cube_from_chest(m, d, width=640, height=480):
+    """胸口相机 → ArUco → solvePnP → 方块中心的世界坐标。失败返回 None。"""
+    cam = m.camera("chest").id
+    K = camera_intrinsics(m, cam, width, height)
+    rend = mujoco.Renderer(m, height, width)
+    rend.update_scene(d, camera=cam)
+    rgb = rend.render().copy()
+    rend.close()
+    res = ArucoLocator(K, size=MARKER_SIZE).detect(rgb)
+    if res is None:
+        return None, 0.0
+    R_w, p_marker = pose_in_base(m, cam, res["R"], res["t"])
+    off = float(m.geom_pos[m.geom("cube_marker").id, 2])
+    return p_marker - R_w @ np.array([0.0, 0.0, off]), float(res["reproj_px"])
 
 
 class Demo:
@@ -318,12 +336,25 @@ def main() -> int:
                     help="垂落时手根的位置（米），覆盖默认值")
     ap.add_argument("--save", type=str, default=None, help="write the recorded joint trajectory to this .npz")
     ap.add_argument("--once", action="store_true", help="one cycle, then hold it up")
+    ap.add_argument("--from-camera", action="store_true",
+                    help="用胸口相机估方块位姿，而不是写死坐标")
     ap.add_argument("--trials", type=int, default=0, help="跑 N 次，统计成功率（不开窗口）")
     ap.add_argument("--jitter", type=float, default=0.0, help="每次随机挪动方块 ±J mm")
     args = ap.parse_args()
 
     demo = Demo(cube=args.cube, phi=args.phi, theta=args.theta,
                 squeeze=args.squeeze, lift=args.lift)
+    if args.from_camera:
+        est, reproj = cube_from_chest(demo.m, demo.d)
+        if est is None:
+            print("胸口相机没看到 ArUco，退回写死坐标", flush=True)
+        else:
+            truth = demo.d.xpos[demo.m.body("cube").id].copy()
+            print(f"相机估位姿 {np.round(est,3)}（重投影 {reproj:.2f} px，"
+                  f"误差 {np.linalg.norm(est - truth)*1000:.1f} mm）", flush=True)
+            demo.cube_c = est
+            demo.grasp = demo.cube_c - demo.Rh @ demo.mid
+
     print(f"tip gap {demo.gap:.1f} mm, cube {args.cube:.0f} mm, phi {args.phi:.0f}")
     print("left-drag rotate, wheel zoom, space=pause, r=restart, q=quit", flush=True)
 
