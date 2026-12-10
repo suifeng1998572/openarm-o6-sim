@@ -38,8 +38,8 @@ import pinch_reach as R  # noqa: E402
 
 PRE = "left_lh_"
 TABLE_Z = 0.35
-HANG_POS = np.array([0.10, 0.32, 0.25])   # 垂落位（桌侧），实验性
-LIFT_POS = np.array([0.18, 0.22, 0.45])   # 抬小臂之后的位置
+HANG_POS = np.array([0.12, 0.06, 0.25])   # 垂落位（实测可达的那个）
+LIFT_POS = np.array([0.25, 0.12, 0.62])   # 抬小臂之后要先到高处，再垂直下抓
 HAND_KEYS = ("yaw", "pitch", "ip", "mcp", "dip")
 
 # ── 代码结构（中文速查）──────────────────────────────────────────────
@@ -127,37 +127,49 @@ class Demo:
         mujoco.mj_forward(self.m, self.d)
         return err
 
-    def move(self, target, seconds, scale=None, viewer=None, R=None):
+    def move(self, target, seconds, scale=None, viewer=None, R=None, correct=True):
         """Ramp ctrl from the current arm pose to the IK pose for *target*.
 
         ``scale`` poses the fingers (teleport onto ``self.hand * scale``); pass
         None to leave the hand alone (mandatory once the cube is gripped).
         ``R`` overrides the hand orientation (default: the pinch orientation).
+
+        位置伺服有稳态偏差（垂落位实测 47 mm），所以到位后再量一次实际手根、
+        把目标反向补偿、重走一遍，最多 3 次 —— 这就是真机上的笛卡尔闭环。
         """
         d, m = self.d, self.m
         R = self.Rh if R is None else R
-        q_now = d.qpos[self.arm_idx].copy()
-        q_goal, err, _ = solve_ik(self.robot, "left", target, R,
-                                  seed=q_now, iters=500)
-        if err > 0.01:                      # 掉进坏分支了：换 home 当种子再解一次
-            q_alt, err_alt, _ = solve_ik(self.robot, "left", target, R,
-                                         seed=self.q_home, iters=1200)
-            if err_alt < err:
-                q_goal, err = q_alt, err_alt
-        d.qpos[self.arm_idx] = q_now                 # undo the IK teleport
-        self.robot.set_arm("left", q_now)
-        mujoco.mj_forward(m, d)
-        n = max(1, int(seconds / m.opt.timestep))
-        for i in range(1, n + 1):
-            self.robot.set_arm("left", q_now + (q_goal - q_now) * i / n)
-            if scale is not None:
-                pose_hand(m, d, *[self.hand[k] * scale for k in HAND_KEYS])
-            mujoco.mj_step(m, d)
-            self.record()
-            if viewer is not None:
-                viewer.sync()
-            while self.paused():
-                time.sleep(0.01)
+        hb = m.body(f"{PRE}hand_base_link").id
+        cmd = np.array(target, float)
+        err = 0.0
+        for _ in range(3 if correct else 1):
+            q_now = d.qpos[self.arm_idx].copy()
+            q_goal, err, _ = solve_ik(self.robot, "left", cmd, R,
+                                      seed=q_now, iters=500)
+            if err > 0.01:                  # 掉进坏分支了：换 home / 随机种子重来
+                for seed in (self.q_home, self.q_home * -1.0):
+                    q_alt, err_alt, _ = solve_ik(self.robot, "left", cmd, R,
+                                                 seed=seed, iters=1200)
+                    if err_alt < err:
+                        q_goal, err = q_alt, err_alt
+            d.qpos[self.arm_idx] = q_now                 # undo the IK teleport
+            self.robot.set_arm("left", q_now)
+            mujoco.mj_forward(m, d)
+            n = max(1, int(seconds / m.opt.timestep))
+            for i in range(1, n + 1):
+                self.robot.set_arm("left", q_now + (q_goal - q_now) * i / n)
+                if scale is not None:
+                    pose_hand(m, d, *[self.hand[k] * scale for k in HAND_KEYS])
+                mujoco.mj_step(m, d)
+                self.record()
+                if viewer is not None:
+                    viewer.sync()
+                while self.paused():
+                    time.sleep(0.01)
+            drift = d.xpos[hb] - cmd
+            if not correct or np.linalg.norm(drift) < 0.004:
+                break
+            cmd = cmd - drift                # 补偿稳态偏差再来一次
         return err
 
     # -- startup: hang, bend the wrist, lift the forearm ------------------ #
@@ -213,7 +225,10 @@ def main() -> int:
     ap.add_argument("--lift", type=float, default=0.06, help="lift height, m")
     ap.add_argument("--speed", type=float, default=1.0, help="2 = twice as slow")
     ap.add_argument("--live", action="store_true", help="step physics inside the window")
-    ap.add_argument("--startup", action="store_true", help="从垂落姿态开始（实验性）")
+    ap.add_argument("--startup", dest="startup", action="store_true", default=True,
+                    help="从垂落姿态开始（默认）")
+    ap.add_argument("--no-startup", dest="startup", action="store_false",
+                    help="跳过垂落，直接从桌面上方接近")
     ap.add_argument("--hang", nargs=3, type=float, metavar=("X", "Y", "Z"),
                     help="垂落时手根的位置（米），覆盖默认值")
     ap.add_argument("--save", type=str, default=None, help="write the recorded joint trajectory to this .npz")
@@ -286,13 +301,13 @@ def main() -> int:
 
         if args.live:                       # step physics in the window (may blow up)
             if args.once:
-                demo.sequence(viewer, speed=args.speed, put_back=False)
+                demo.sequence(viewer, speed=args.speed, put_back=False, startup=args.startup)
             else:
                 while viewer.is_running() and not state["quit"]:
                     if state["restart"]:
                         state["restart"] = False
                         demo.reset()
-                    demo.sequence(viewer, speed=args.speed)
+                    demo.sequence(viewer, speed=args.speed, startup=args.startup)
         else:                               # replay the verified trajectory
             while viewer.is_running() and not state["quit"]:
                 for frame in traj:
