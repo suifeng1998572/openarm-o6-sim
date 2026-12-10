@@ -7,6 +7,42 @@ URDF 全部来自官方仓库，转换脚本、交互窗口、无界面渲染 de
 
 ---
 
+## 0. 新机器上跑起来（Windows / 只想看抓取的先看这节）
+
+```powershell
+# 1) 克隆到「纯英文路径」——MuJoCo 在 Windows 上打不开中文路径
+git clone https://github.com/suifeng1998572/openarm-o6-sim.git E:\o6sim
+cd E:\o6sim
+
+# 2) 建虚拟环境、装依赖（约 3 分钟，mujoco 自带渲染后端，不用 ROS）
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -U pip
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+# 3) 先自检，再跑抓取演示
+.\.venv\Scripts\python.exe scripts\pinch_reach.py                # 只算几何，2 秒
+.\.venv\Scripts\python.exe scripts\pinch_table.py --render       # 抓一次 + 出四帧图
+.\.venv\Scripts\python.exe scripts\watch_pinch_table.py --live   # 窗口演示
+```
+
+模型、网格、贴图都在仓库里（`assets/`，81 个文件），**不需要联网拉资源**。
+
+如果工作区路径里有中文，两种办法：克隆到 `E:\o6sim` 这类英文路径；
+或者建一个目录联接 `mklink /J E:\o6sim <中文路径>`，然后**从 `E:\o6sim` 进去跑**。
+
+常见坑：
+
+| 报错 | 原因 |
+|---|---|
+| `Error opening file` / 路径成乱码 | 当前目录是中文路径，MuJoCo 的 C++ 层读不了 |
+| `No module named mujoco` | 用了系统 Python，要用 `.venv\Scripts\python.exe` |
+| `out/` 不存在 | `out/` 不入库，`mkdir out` 或在脚本里改输出路径 |
+
+更细的文档：`docs/PROBLEMS_AND_FIXES.md`（踩过的坑）、`docs/o6_pinch_geometry.md`（几何）、
+`docs/sim2real.md`（上真机）、`docs/CHANGELOG.md`（版本）。
+
+---
+
 ## 1. 快速开始
 
 ```bash
