@@ -451,6 +451,11 @@ def main() -> int:
                 if state["restart"]:
                     state["restart"] = False
                     demo.reset()
+                if args.from_camera:          # 每轮重新看一眼方块
+                    est, rep = cube_from_chest(demo.m, demo.d)
+                    if est is not None:
+                        demo.cube_c = est
+                        demo.grasp = demo.cube_c - demo.Rh @ demo.mid
                 demo.sequence(viewer, speed=args.speed, put_back=not args.once,
                               startup=args.startup)
                 if args.once:
