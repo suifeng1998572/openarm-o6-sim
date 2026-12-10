@@ -1,21 +1,19 @@
 #!/usr/bin/env python3
-"""Is the O6 hand long enough for a thumb+middle pinch, and where do the pads land?
+"""O6 的手够不够长做「拇指+中指」对捏？两个指腹到底落在哪？
 
-    python scripts/pinch_reach.py                 # geometry report (no physics)
-    python scripts/pinch_reach.py --render        # + a close-up of the closed grip
-    python scripts/pinch_reach.py --set yaw=1.28 --render
+    python scripts/pinch_reach.py                 # 只算几何，不起物理
+    python scripts/pinch_reach.py --render        # 再出一张闭合特写
+    python scripts/pinch_reach.py --set ...       # （参数见 --help）
 
-This settles a question that kept coming up: the previous "the model's fingers are
-too short" conclusion came from sweeping ONE joint at a time.  The thumb and middle
-tips can actually be brought to 4.5 mm of each other, and a 62 mm tip separation
-with the two pads facing each other (164 deg apart) exists:
+这个脚本回答一个反复出现的问题：早先"模型指节太短"的结论是**错的**，
+因为那时只扫了一个关节。5 维全扫时拇指尖和中指尖最近能到 1.6 mm，
+而且存在"两个指腹面对面（164°）、指尖距 62.2 mm"的构型：
 
     yaw 1.28  pitch 0.28  ip 0.00  mcp 1.12  dip 0.00
 
-The catch is the cube: its gripped faces must be perpendicular to the *measured*
-tip-to-tip line, not to a world axis.  With the cube axis-aligned the pads land on
-edges/corners; with the cube oriented from the tip line they land on the face
-centres (measured 7-11 mm from centre on both faces).
+真正的坑在魔方：被夹的两个面必须垂直于**实测的指尖连线**，而不是世界轴。
+世界轴对齐时指腹只能压在棱上（偏中心 20–30 mm）；按指尖连线定向后
+两个接触点都落在面中心附近（偏 7–17 mm）。
 """
 import argparse
 import os
