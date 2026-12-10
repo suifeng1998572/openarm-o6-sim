@@ -14,6 +14,7 @@
 """
 import argparse
 import csv
+import re
 import os
 import sys
 
@@ -36,6 +37,8 @@ def main() -> int:
     ap.add_argument("traj", help="仿真导出的 .npz（watch_pinch_table.py --save）")
     ap.add_argument("--rate", type=float, default=100.0, help="目标控制频率 Hz")
     ap.add_argument("--out", default=None, help="输出 CSV，默认同名 .csv")
+    ap.add_argument("--limits", default=None,
+                    help="官方 joint_limits.yaml；用它核对，并自动纠正镜像的关节")
     args = ap.parse_args()
 
     z = np.load(args.traj, allow_pickle=True)
@@ -54,9 +57,36 @@ def main() -> int:
 
     arm = np.stack([sample(n) for n in ARM], axis=1)
 
+    # --- 官方限位（如果给了 yaml）---------------------------------------- #
+    official = {}
+    if args.limits:
+        cur = None
+        for line in open(args.limits, encoding="utf-8"):
+            t = line.strip()
+            mm = re.match(r"joint(\d+):", t)
+            if mm:
+                cur = int(mm.group(1))
+                continue
+            for key in ("lower", "upper", "velocity"):
+                mm = re.match(rf"{key}:\s*([-\d.eE+]+)", t)
+                if mm and cur:
+                    official.setdefault(cur, {})[key] = float(mm.group(1))
+
     # --- 限位 & 速度检查 ------------------------------------------------- #
     lo = np.array([m.joint(n).range[0] for n in ARM])
     hi = np.array([m.joint(n).range[1] for n in ARM])
+    if official:
+        # 模型里的 URDF 把 joint1/joint2 镜像了（range 上下界互换且反号），自动纠正
+        for k in range(1, 8):
+            if k not in official:
+                continue
+            olo, ohi = official[k]["lower"], official[k]["upper"]
+            if (abs(olo - ohi) > 1e-6 and abs(lo[k-1] + ohi) < 1e-3
+                    and abs(hi[k-1] + olo) < 1e-3):
+                arm[:, k-1] = -arm[:, k-1]
+                lo[k-1], hi[k-1] = -hi[k-1], -lo[k-1]
+                print(f"  joint{k}: 模型与官方镜像，已反号")
+            lo[k-1], hi[k-1] = max(lo[k-1], olo), min(hi[k-1], ohi)
     over = (arm < lo) | (arm > hi)
     vmax = np.abs(np.diff(arm, axis=0)).max(axis=0) * args.rate
     print(f"轨迹 {len(qpos)} 帧 / {t_src[-1]:.2f} s → 重采样到 {len(t_dst)} 行 @ {args.rate:.0f} Hz")
