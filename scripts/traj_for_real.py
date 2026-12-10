@@ -37,6 +37,8 @@ def main() -> int:
     ap.add_argument("traj", help="仿真导出的 .npz（watch_pinch_table.py --save）")
     ap.add_argument("--rate", type=float, default=100.0, help="目标控制频率 Hz")
     ap.add_argument("--out", default=None, help="输出 CSV，默认同名 .csv")
+    ap.add_argument("--calib", default=None,
+                    help="joint_calib.yaml：真机 = sign*仿真 + offset")
     ap.add_argument("--limits", default=None,
                     help="官方 joint_limits.yaml；用它核对，并自动纠正镜像的关节")
     args = ap.parse_args()
@@ -56,6 +58,15 @@ def main() -> int:
         return np.interp(t_dst, t_src, qpos[:, col(name)])
 
     arm = np.stack([sample(n) for n in ARM], axis=1)
+    if args.calib:
+        import json
+        cal = json.load(open(args.calib, encoding="utf-8"))
+        for k in range(7):
+            c = cal.get(f"joint{k+1}", {}) or {}
+            sign, off = float(c.get("sign", 1.0)), float(c.get("offset", 0.0))
+            arm[:, k] = sign * arm[:, k] + off
+            if sign != 1.0 or abs(off) > 1e-6:
+                print(f"  joint{k+1}: 应用标定 sign {sign:+.0f} offset {off:+.3f}")
 
     # --- 官方限位（如果给了 yaml）---------------------------------------- #
     official = {}
@@ -75,7 +86,7 @@ def main() -> int:
     # --- 限位 & 速度检查 ------------------------------------------------- #
     lo = np.array([m.joint(n).range[0] for n in ARM])
     hi = np.array([m.joint(n).range[1] for n in ARM])
-    if official:
+    if official and not args.calib:
         # 模型里的 URDF 把 joint1/joint2 镜像了（range 上下界互换且反号），自动纠正
         for k in range(1, 8):
             if k not in official:
