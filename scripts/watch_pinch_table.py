@@ -77,6 +77,7 @@ class Demo:
         self.squeeze = squeeze
         self.lift = lift
         self.paused = lambda: False
+        self.q_home = self.robot.arm("left").copy()   # 回家位姿：IK 掉进坏分支时拿它当种子
         self.rec = None
 
         t, mm = R.thumb_tip(yaw, pitch, ip), R.middle_tip(mcp, dip)
@@ -138,6 +139,11 @@ class Demo:
         q_now = d.qpos[self.arm_idx].copy()
         q_goal, err, _ = solve_ik(self.robot, "left", target, R,
                                   seed=q_now, iters=500)
+        if err > 0.01:                      # 掉进坏分支了：换 home 当种子再解一次
+            q_alt, err_alt, _ = solve_ik(self.robot, "left", target, R,
+                                         seed=self.q_home, iters=1200)
+            if err_alt < err:
+                q_goal, err = q_alt, err_alt
         d.qpos[self.arm_idx] = q_now                 # undo the IK teleport
         self.robot.set_arm("left", q_now)
         mujoco.mj_forward(m, d)
