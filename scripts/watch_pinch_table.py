@@ -38,6 +38,8 @@ import pinch_reach as R  # noqa: E402
 
 PRE = "left_lh_"
 TABLE_Z = 0.35
+HANG_POS = np.array([0.10, 0.32, 0.25])   # hanging beside the table
+LIFT_POS = np.array([0.18, 0.22, 0.45])   # after the forearm lift
 HAND_KEYS = ("yaw", "pitch", "ip", "mcp", "dip")
 
 
@@ -116,15 +118,17 @@ class Demo:
         mujoco.mj_forward(self.m, self.d)
         return err
 
-    def move(self, target, seconds, scale=None, viewer=None):
+    def move(self, target, seconds, scale=None, viewer=None, R=None):
         """Ramp ctrl from the current arm pose to the IK pose for *target*.
 
         ``scale`` poses the fingers (teleport onto ``self.hand * scale``); pass
         None to leave the hand alone (mandatory once the cube is gripped).
+        ``R`` overrides the hand orientation (default: the pinch orientation).
         """
         d, m = self.d, self.m
+        R = self.Rh if R is None else R
         q_now = d.qpos[self.arm_idx].copy()
-        q_goal, err, _ = solve_ik(self.robot, "left", target, self.Rh,
+        q_goal, err, _ = solve_ik(self.robot, "left", target, R,
                                   seed=q_now, iters=500)
         d.qpos[self.arm_idx] = q_now                 # undo the IK teleport
         self.robot.set_arm("left", q_now)
@@ -142,15 +146,27 @@ class Demo:
                 time.sleep(0.01)
         return err
 
+    # -- startup: hang, bend the wrist, lift the forearm ------------------ #
+    def startup(self, viewer=None, speed=1.0, open_s=0.2):
+        """Arm hangs next to the table, wrist bends toward the forearm, then the
+        forearm lifts -- the order that keeps the hand off the table edge."""
+        R_hang = np.column_stack([[0, -1, 0], [-1, 0, 0], [0, 0, -1]])  # fingers down
+        R_bent = R.axis_angle([0, 1, 0], np.deg2rad(40)) @ R_hang
+        self.move(HANG_POS, 1.4 * speed, scale=open_s, viewer=viewer, R=R_hang)
+        self.move(HANG_POS, 0.8 * speed, scale=open_s, viewer=viewer, R=R_bent)
+        self.move(LIFT_POS, 1.0 * speed, scale=open_s, viewer=viewer, R=R_bent)
+
     # -- the cycle ------------------------------------------------------- #
-    def sequence(self, viewer, speed=1.0, hold=0.35, put_back=True):
+    def sequence(self, viewer, speed=1.0, hold=0.35, put_back=True, startup=False):
         cb = self.m.body("cube").id
         close_s = 1.0 + self.squeeze
         open_s = 0.5
         pre = self.grasp + np.array([0, 0, 0.12])       # 12 cm above the grasp pose
         z0 = self.d.xpos[cb][2]
 
-        self.move(pre, 1.2 * speed, scale=open_s, viewer=viewer)          # home -> above
+        if startup:
+            self.startup(viewer, speed)                  # hang -> wrist -> forearm
+        self.move(pre, 1.2 * speed, scale=open_s, viewer=viewer)          # up to the cube
         self.move(self.grasp, 0.8 * speed, scale=open_s, viewer=viewer)   # descend
         pose_hand(self.m, self.d, *[self.hand[k] * close_s for k in HAND_KEYS])  # close
         self.settle(0.45 * speed, viewer)
@@ -176,6 +192,8 @@ def main() -> int:
     ap.add_argument("--lift", type=float, default=0.06, help="lift height, m")
     ap.add_argument("--speed", type=float, default=1.0, help="2 = twice as slow")
     ap.add_argument("--live", action="store_true", help="step physics inside the window")
+    ap.add_argument("--startup", action="store_true", help="start from the hanging arm (experimental)")
+    ap.add_argument("--save", type=str, default=None, help="write the recorded joint trajectory to this .npz")
     ap.add_argument("--once", action="store_true", help="one cycle, then hold it up")
     args = ap.parse_args()
 
@@ -202,7 +220,8 @@ def main() -> int:
             demo.reset()
             demo.rec = []
             z0 = demo.cube_c[2]
-            rise = demo.sequence(None, speed=args.speed, put_back=not args.once)
+            rise = demo.sequence(None, speed=args.speed, put_back=not args.once,
+                                 startup=args.startup)
             print(f"  attempt {attempt}: cube rose {rise:.1f} mm", flush=True)
             if 20.0 < rise < 90.0:
                 traj = demo.rec
@@ -212,6 +231,13 @@ def main() -> int:
             print("no stable run recorded - the contact solver is misbehaving; "
                   "try --once or --live", flush=True)
             return 1
+        if args.save:
+            arr = np.array(traj)
+            names = [demo.m.joint(i).name for i in range(demo.m.njnt)]
+            np.savez_compressed(args.save, qpos=arr, dt=demo.m.opt.timestep,
+                                joints=np.array(names))
+            print(f"wrote {args.save}: {arr.shape[0]} frames x {arr.shape[1]} qpos, "
+                  f"dt={demo.m.opt.timestep}", flush=True)
         print(f"replaying {len(traj)} frames", flush=True)
 
     import mujoco.viewer as mjv
