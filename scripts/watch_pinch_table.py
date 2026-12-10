@@ -213,7 +213,9 @@ def main() -> int:
     ap.add_argument("--lift", type=float, default=0.06, help="lift height, m")
     ap.add_argument("--speed", type=float, default=1.0, help="2 = twice as slow")
     ap.add_argument("--live", action="store_true", help="step physics inside the window")
-    ap.add_argument("--startup", action="store_true", help="start from the hanging arm (experimental)")
+    ap.add_argument("--startup", action="store_true", help="从垂落姿态开始（实验性）")
+    ap.add_argument("--hang", nargs=3, type=float, metavar=("X", "Y", "Z"),
+                    help="垂落时手根的位置（米），覆盖默认值")
     ap.add_argument("--save", type=str, default=None, help="write the recorded joint trajectory to this .npz")
     ap.add_argument("--once", action="store_true", help="one cycle, then hold it up")
     args = ap.parse_args()
@@ -233,6 +235,11 @@ def main() -> int:
             state["restart"] = True
         elif k in ("q", "Q"):
             state["quit"] = True
+
+    if args.hang:
+        global HANG_POS
+        HANG_POS = np.array(args.hang)
+        print(f"垂落位改为 {np.round(HANG_POS,3)}", flush=True)
 
     if not args.live:                       # default: record first, then replay
         print("先录一段物理（约 10 秒，窗口随后打开）...", flush=True)
@@ -270,6 +277,7 @@ def main() -> int:
     with ctx as viewer:
         viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = True
         viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTFORCE] = False
+        viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTSPLIT] = False
         viewer.cam.lookat[:] = demo.cube_c + np.array([0, 0, 0.02])
         viewer.cam.distance = 0.5
         viewer.cam.azimuth = 205
