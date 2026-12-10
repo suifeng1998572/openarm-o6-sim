@@ -81,7 +81,7 @@ def main() -> int:
             if k not in official:
                 continue
             olo, ohi = official[k]["lower"], official[k]["upper"]
-            if (abs(olo - ohi) > 1e-6 and abs(lo[k-1] + ohi) < 1e-3
+            if (abs(lo[k-1] - olo) > 1e-3 and abs(lo[k-1] + ohi) < 1e-3
                     and abs(hi[k-1] + olo) < 1e-3):
                 arm[:, k-1] = -arm[:, k-1]
                 lo[k-1], hi[k-1] = -hi[k-1], -lo[k-1]
