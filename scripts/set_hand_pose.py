@@ -93,7 +93,7 @@ def main() -> int:
 
     import mujoco.viewer as mjv
     with mjv.launch_passive(m, d) as viewer:
-        viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = True
+        viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTPOINT] = False
         viewer.opt.flags[mujoco.mjtVisFlag.mjVIS_CONTACTFORCE] = False
         hand = mujoco.mj_name2id(m, mujoco.mjtObj.mjOBJ_BODY, f"{PRE}hand_base_link")
         viewer.cam.lookat[:] = d.xpos[hand]
