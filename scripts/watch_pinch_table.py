@@ -41,7 +41,7 @@ TABLE_Z = 0.35
 HANG_POS = np.array([0.12, 0.06, 0.25])   # 垂落位（实测可达的那个）
 LIFT_POS = np.array([0.25, 0.12, 0.62])   # 抬小臂之后要先到高处，再垂直下抓
 HAND_KEYS = ("yaw", "pitch", "ip", "mcp", "dip")
-BASE_BACK = 0.35          # 垂落前底盘后退多少（米），等手举起来再开回来
+BASE_BACK = 0.60          # 垂落前底盘后退多少（米）：0.35 时手会顶到机器人自己的躯干
 
 # ── 代码结构（中文速查）──────────────────────────────────────────────
 # Demo.__init__   : 载模型 → 由指尖连线算出抓取位 → 把方块摆到桌面上
@@ -232,12 +232,15 @@ class Demo:
 
         q_hang, e1 = self.ik_multi(HANG_POS, R_hang)
         q_wrist, e2 = self.ik_multi(HANG_POS, R_bent)
-        q_lift, e3 = self.ik_multi(LIFT_POS, R_bent)
-        print(f"  垂下/弯腕/抬起 IK 误差 {e1*1000:.0f}/{e2*1000:.0f}/{e3*1000:.0f} mm",
+        q_lift = self.q_home                       # 抬回 home 位姿（不要另找分支）
+        print(f"  垂下/弯腕 IK 误差 {e1*1000:.0f}/{e2*1000:.0f} mm",
               flush=True)
 
         self.move_base(-BASE_BACK, 1.6 * speed, viewer)                # 后退
         self.ramp_joints(q_hang, 1.2 * speed, viewer)                  # 垂下
+        hb = self.m.body(f"{PRE}hand_base_link").id
+        p = self.d.xpos[hb]
+        print(f"  垂下到位 ({p[0]:+.2f}, {p[1]:+.2f}, {p[2]:.2f}) m", flush=True)
         self.ramp_joints(q_wrist, 0.7 * speed, viewer)                 # 弯腕
         self.ramp_joints(q_lift, 1.0 * speed, viewer)                  # 抬小臂
         self.move_base(+BASE_BACK, 1.6 * speed, viewer)                # 前进到桌前
@@ -285,10 +288,10 @@ def main() -> int:
     ap.add_argument("--lift", type=float, default=0.06, help="lift height, m")
     ap.add_argument("--speed", type=float, default=1.0, help="2 = twice as slow")
     ap.add_argument("--live", action="store_true", help="step physics inside the window")
-    ap.add_argument("--startup", dest="startup", action="store_true", default=False,
-                    help="从垂落姿态开始（实验性，见 docs）")
+    ap.add_argument("--startup", dest="startup", action="store_true", default=True,
+                    help="从垂落姿态开始（默认）")
     ap.add_argument("--no-startup", dest="startup", action="store_false",
-                    help="跳过垂落（默认）")
+                    help="跳过垂落，直接从桌面上方接近")
     ap.add_argument("--hang", nargs=3, type=float, metavar=("X", "Y", "Z"),
                     help="垂落时手根的位置（米），覆盖默认值")
     ap.add_argument("--save", type=str, default=None, help="write the recorded joint trajectory to this .npz")
