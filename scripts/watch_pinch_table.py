@@ -1,24 +1,24 @@
 #!/usr/bin/env python3
-"""Watch the thumb+middle table pinch in a MuJoCo window.
+"""在 MuJoCo 窗口里看「拇指+中指」把桌面上的魔方夹起来。
 
-    python scripts/watch_pinch_table.py                 # loop: close, lift, put back
-    python scripts/watch_pinch_table.py --phi 135       # palm-down variant
+    python scripts/watch_pinch_table.py                 # 循环：接近 → 合拢 → 夹起 → 放回
+    python scripts/watch_pinch_table.py --phi 135       # 掌心更朝下
     python scripts/watch_pinch_table.py --cube 50 --once
+    python scripts/watch_pinch_table.py --save out\\pinch_traj.npz   # 导出关节轨迹
 
-Keys inside the window:
-    space  pause / resume
-    r      restart
-    q      quit (or just close the window)
+窗口里的按键：
+    空格  暂停 / 继续
+    r     重来
+    q     退出（或者直接关窗口）
 
-Window controls: left-drag rotate, right-drag translate, wheel zoom.
+鼠标：左键拖旋转、右键拖平移、滚轮缩放。
 
-Two rules this script encodes (both learned the hard way, see
-docs/o6_pinch_geometry.md section 4):
+这里写死了两条规矩，都是踩坑换来的（详见 docs/o6_pinch_geometry.md 第 4 节）：
 
-* ``solve_ik()`` writes ``qpos``.  Use it only to *teleport* the arm when nothing
-  is grasped; for any motion while holding, restore qpos and ramp ``ctrl``.
-* Never re-write the finger joints' ``qpos`` while the cube is gripped: it makes
-  the fingers infinitely stiff and the cube gets pinned instead of carried.
+* ``solve_ik()`` 会写 ``qpos``。它只能用来在**空手**时把手臂瞬移过去；
+  夹着东西之后的任何移动，都必须先把 qpos 还原、再插值 ``ctrl``。
+* **夹住之后不要再写手指关节的 ``qpos``**：那等于把手指变成刚性夹具，
+  方块会被"钉住"而不是"带走"，看起来就像夹不住。
 """
 import argparse
 import os
@@ -38,9 +38,17 @@ import pinch_reach as R  # noqa: E402
 
 PRE = "left_lh_"
 TABLE_Z = 0.35
-HANG_POS = np.array([0.10, 0.32, 0.25])   # hanging beside the table
-LIFT_POS = np.array([0.18, 0.22, 0.45])   # after the forearm lift
+HANG_POS = np.array([0.10, 0.32, 0.25])   # 垂落位（桌侧），实验性
+LIFT_POS = np.array([0.18, 0.22, 0.45])   # 抬小臂之后的位置
 HAND_KEYS = ("yaw", "pitch", "ip", "mcp", "dip")
+
+# ── 代码结构（中文速查）──────────────────────────────────────────────
+# Demo.__init__   : 载模型 → 由指尖连线算出抓取位 → 把方块摆到桌面上
+# Demo.move()     : 只动 ctrl，插值到 IK 目标（夹着东西时唯一安全的移动方式）
+# Demo.startup()  : 垂落 → 弯腕 40° → 抬小臂（实验性；当前场景接不上抓取）
+# Demo.sequence() : 完整一轮：接近 → 下降 → 合拢 → 抬起 → 放回 → 退回
+# main()          : 先"录"一遍物理再"回放"，避免接触求解器在窗口里把方块弹飞
+# ------------------------------------------------------------------
 
 
 def pose_hand(m, d, yaw, pitch, ip, mcp, dip, others=0.0):
@@ -158,27 +166,29 @@ class Demo:
 
     # -- the cycle ------------------------------------------------------- #
     def sequence(self, viewer, speed=1.0, hold=0.35, put_back=True, startup=False):
+        """完整一轮。startup=True 时先走"垂落→弯腕→抬小臂"（实验性）。"""
         cb = self.m.body("cube").id
         close_s = 1.0 + self.squeeze
         open_s = 0.5
-        pre = self.grasp + np.array([0, 0, 0.12])       # 12 cm above the grasp pose
+        pre = self.grasp + np.array([0, 0, 0.12])       # 抓取位正上方 12 cm
         z0 = self.d.xpos[cb][2]
 
         if startup:
-            self.startup(viewer, speed)                  # hang -> wrist -> forearm
-        self.move(pre, 1.2 * speed, scale=open_s, viewer=viewer)          # up to the cube
-        self.move(self.grasp, 0.8 * speed, scale=open_s, viewer=viewer)   # descend
-        pose_hand(self.m, self.d, *[self.hand[k] * close_s for k in HAND_KEYS])  # close
+            self.startup(viewer, speed)                  # 垂落 → 腕 → 小臂
+        self.move(pre, 1.2 * speed, scale=open_s, viewer=viewer)          # 移到方块上方
+        self.move(self.grasp, 0.8 * speed, scale=open_s, viewer=viewer)   # 垂直下降
+        pose_hand(self.m, self.d, *[self.hand[k] * close_s for k in HAND_KEYS])  # 合拢（位置直接给到位）
         self.settle(0.45 * speed, viewer)
+        # 抬臂：只动臂的 ctrl，手保持合拢状态（不要碰手指 qpos）
         self.move(self.grasp + np.array([0, 0, self.lift]), 1.2 * speed, None, viewer)
         time.sleep(hold * speed)
         rise = (self.d.xpos[cb][2] - z0) * 1000
         print(f"  held: cube rose {rise:5.1f} mm", flush=True)
 
         if put_back:
-            self.move(self.grasp, 1.2 * speed, None, viewer)
-            self.move(self.grasp, 0.6 * speed, scale=open_s, viewer=viewer)
-            self.move(pre, 0.8 * speed, scale=open_s, viewer=viewer)
+            self.move(self.grasp, 1.2 * speed, None, viewer)             # 放回原位
+            self.move(self.grasp, 0.6 * speed, scale=open_s, viewer=viewer)  # 张开
+            self.move(pre, 0.8 * speed, scale=open_s, viewer=viewer)     # 退回上方
         return rise
 
 

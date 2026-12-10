@@ -1,17 +1,17 @@
 #!/usr/bin/env python3
-"""Table grasp: thumb + middle pinch a cube on the table and lift it.
+"""桌面抓取：拇指 + 中指把桌上的魔方夹起来（不开窗口，只出数字和一张四帧图）。
 
-    python scripts/pinch_table.py                 # run + report
-    python scripts/pinch_table.py --render        # + out/table_pinch_lift.png
+    python scripts/pinch_table.py                 # 跑一遍 + 打印结果
+    python scripts/pinch_table.py --render        # 另外写 out/table_pinch_lift.png
     python scripts/pinch_table.py --cube 50 --phi 120
 
-The cube's two gripped faces are perpendicular to the measured tip-to-tip line
-(see docs/o6_pinch_geometry.md), the hand is placed by IK, and the lift is a real
-servo motion: IK writes qpos, so it is undone before the arm is commanded.
+三个要点：
 
-One trap this encodes: calling solve_ik() and then stepping the sim teleports the
-arm to the IK solution. Any "lift" that does that drops the cube instantly and
-looks like a grip failure.  Restore qpos, then ramp ctrl.
+1. 魔方被夹的那两个面，法向由**实测的指尖连线**决定（不是世界轴对齐），
+   这样两个指腹才落在面中心而不是棱上（推导见 docs/o6_pinch_geometry.md）；
+2. 手的位置用 IK 摆，方块放桌面，闭合用位置伺服；
+3. 抬臂前**必须把 IK 写进 qpos 的结果还原**，再插值 ctrl，否则手臂瞬移、
+   方块被甩飞，看起来就像"夹不住"。
 """
 import argparse
 import os
