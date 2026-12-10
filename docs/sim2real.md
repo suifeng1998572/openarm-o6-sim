@@ -124,3 +124,48 @@ hand +52.2 mm, cube +52.1 mm -> HELD
 5. **窗口里没有力箭头**：`set_hand_pose.py` / `watch_pinch_table.py` 都已关掉
    `mjVIS_CONTACTFORCE`，只留接触点小圆点。
 6. **`--phi` 大部分角度 IK 不可达**：腕部限位，不是抓取本身的问题。
+
+## 6. 轨迹导出与真机复现
+
+演示脚本每一步都记录了 `qpos`（默认 2 ms 一帧）。导出：
+
+```powershell
+.\.venv\Scripts\python.exe scripts\watch_pinch_table.py --save out\pinch_traj.npz
+# wrote out\pinch_traj.npz: 3125 frames x 43 qpos, dt=0.002
+```
+
+`npz` 里是 `qpos[n, 43]`（7 左臂 + 7 右臂 + 11 左手 + 11 右手 + 7 方块）、`dt`、`joints` 名字。
+
+**给真机用只要这一句**：
+
+```python
+import numpy as np
+z = np.load("out/pinch_traj.npz", allow_pickle=True)
+names = list(z["joints"])
+q = z["qpos"]
+left = [names.index(f"openarm_left_joint{i}") for i in range(1, 8)]   # 7 个臂关节
+hand = [names.index(n) for n in names if n.startswith("left_lh_")]   # 11 个手关节
+t = np.arange(len(q)) * float(z["dt"])
+```
+
+### 真机复现会遇到的麻烦（按严重程度）
+
+1. **手不是 11 个关节，是 6 个通道。** 轨迹里的 `thumb_ip` / `*_dip` 在真机是被动关节。
+   要用 `docs/o6_channel_mapping.md` 的映射反推 6 通道值，**而且 DIP 联动比 k 必须先标定**，
+   否则（仿真里）手指角度对了、真机（上）就是不对。
+2. **开环对位。** 轨迹是从"方块正好在 (0.30, 0.06, 0.378)"录的；真机上偏 1 cm 就可能夹空。
+   要么先补 ArUco 闭环，要么用夹具把方块定位。
+3. **关节限位和零位偏差。** 仿真的 `qpos` 是 URDF 零位；真机每个关节有独立的零位偏移，
+   要先把真机摆到同一姿态、读回角度做差值，再叠加到轨迹上。
+4. **伺服滞后。** 仿真里 ctrl 一变关节立刻到位；真机有 50–200 ms 的跟随延迟，
+   2 ms 一帧直接下发会抖，必须降采样到 50–100 Hz 并做插值。
+5. **没有力反馈。** 轨迹里夹紧那几步是"硬给位置"，真机上要靠电流限幅，
+   否则会把方块挤飞或把手指电机堵转。
+6. **腕部限位。** 仿真里 8 个 `--phi` 只有 90/135 可达，真机腕限位可能更严；
+   下发前先用真机的 `joint_limits.yaml` 检查一遍轨迹。
+
+### 最省事的复现顺序
+
+1. 只回放"臂的 7 个关节"，手不动——确认机械臂能走这条路径、不撞桌子；
+2. 再回放手，但把 `*_dip`/`thumb_ip` 用标定出的 k 联动，而不是当独立关节；
+3. 最后才把"闭合那一下"接上，并用电流限幅兜底。
