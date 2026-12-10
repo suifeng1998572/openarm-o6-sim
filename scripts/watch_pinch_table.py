@@ -41,6 +41,7 @@ TABLE_Z = 0.35
 HANG_POS = np.array([0.12, 0.06, 0.25])   # 垂落位（实测可达的那个）
 LIFT_POS = np.array([0.25, 0.12, 0.62])   # 抬小臂之后要先到高处，再垂直下抓
 HAND_KEYS = ("yaw", "pitch", "ip", "mcp", "dip")
+BASE_BACK = 0.35          # 垂落前底盘后退多少（米），等手举起来再开回来
 
 # ── 代码结构（中文速查）──────────────────────────────────────────────
 # Demo.__init__   : 载模型 → 由指尖连线算出抓取位 → 把方块摆到桌面上
@@ -172,15 +173,74 @@ class Demo:
             cmd = cmd - drift                # 补偿稳态偏差再来一次
         return err
 
-    # -- startup: hang, bend the wrist, lift the forearm ------------------ #
+    # -- startup: back up, hang, bend the wrist, lift, drive back in ------ #
+    def move_base(self, dx, seconds, viewer=None):
+        """把底盘（躯干 + 两个臂基座）沿 x 平移 dx 米 —— 相当于轮子前后移动。"""
+        bodies = [self.m.body(n).id for n in
+                  ("openarm_body_link0", "openarm_left_link0", "openarm_right_link0")]
+        p0 = [self.m.body_pos[b].copy() for b in bodies]
+        n = max(1, int(seconds / self.m.opt.timestep))
+        for i in range(1, n + 1):
+            for b, p in zip(bodies, p0):
+                self.m.body_pos[b] = p + np.array([dx * i / n, 0, 0])
+            mujoco.mj_step(self.m, self.d)
+            self.record()
+            if viewer is not None:
+                viewer.sync()
+            while self.paused():
+                time.sleep(0.01)
+
+    def ik_multi(self, pos, Rm, n=8):
+        """多起点解 IK（单起点会掉进局部极小值，之前就把'手指朝下'误判成不可达）。"""
+        lo = self.m.jnt_range[[self.m.joint(f"openarm_left_joint{k}").id
+                               for k in range(1, 8)]][:, 0]
+        hi = self.m.jnt_range[[self.m.joint(f"openarm_left_joint{k}").id
+                               for k in range(1, 8)]][:, 1]
+        rng = np.random.default_rng(1)
+        best = (1e9, None)
+        for i in range(n):
+            seed = self.robot.arm("left").copy() if i == 0 else rng.uniform(lo, hi)
+            q, e, _ = solve_ik(self.robot, "left", pos, Rm, seed=seed, iters=1200)
+            if e < best[0]:
+                best = (e, q)
+        return best[1], best[0]
+
+    def ramp_joints(self, q_target, seconds, viewer=None):
+        """关节空间插值到 q_target（不跑 IK，跨底盘移动时用这个）。"""
+        d = self.d
+        q_now = d.qpos[self.arm_idx].copy()
+        n = max(1, int(seconds / self.m.opt.timestep))
+        for i in range(1, n + 1):
+            self.robot.set_arm("left", q_now + (q_target - q_now) * i / n)
+            mujoco.mj_step(self.m, d)
+            self.record()
+            if viewer is not None:
+                viewer.sync()
+            while self.paused():
+                time.sleep(0.01)
+
     def startup(self, viewer=None, speed=1.0, open_s=0.2):
-        """Arm hangs next to the table, wrist bends toward the forearm, then the
-        forearm lifts -- the order that keeps the hand off the table edge."""
-        R_hang = np.column_stack([[0, -1, 0], [-1, 0, 0], [0, 0, -1]])  # fingers down
+        """底盘后退 → 手垂下 → 腕弯 40° → 小臂抬起 → 底盘前进到桌前。
+
+        桌子挡着的时候手放不下去，所以先退开；等手举起来了再开回来。
+        三个姿态的关节角**先在原位算好**，底盘一动就只在关节空间插值——
+        底盘移动后再解 IK 会换到另一个分支（实测误差 184 mm）。
+        """
+        base = np.column_stack([[0, -1, 0], [-1, 0, 0], [0, 0, -1]])   # 手指朝下
+        R_hang = R.axis_angle([0, 0, 1], np.deg2rad(240)) @ base       # 换个掌面朝向才可达
         R_bent = R.axis_angle([0, 1, 0], np.deg2rad(40)) @ R_hang
-        self.move(HANG_POS, 1.4 * speed, scale=open_s, viewer=viewer, R=R_hang)
-        self.move(HANG_POS, 0.8 * speed, scale=open_s, viewer=viewer, R=R_bent)
-        self.move(LIFT_POS, 1.0 * speed, scale=open_s, viewer=viewer, R=R_bent)
+
+        q_hang, e1 = self.ik_multi(HANG_POS, R_hang)
+        q_wrist, e2 = self.ik_multi(HANG_POS, R_bent)
+        q_lift, e3 = self.ik_multi(LIFT_POS, R_bent)
+        print(f"  垂下/弯腕/抬起 IK 误差 {e1*1000:.0f}/{e2*1000:.0f}/{e3*1000:.0f} mm",
+              flush=True)
+
+        self.move_base(-BASE_BACK, 1.6 * speed, viewer)                # 后退
+        self.ramp_joints(q_hang, 1.2 * speed, viewer)                  # 垂下
+        self.ramp_joints(q_wrist, 0.7 * speed, viewer)                 # 弯腕
+        self.ramp_joints(q_lift, 1.0 * speed, viewer)                  # 抬小臂
+        self.move_base(+BASE_BACK, 1.6 * speed, viewer)                # 前进到桌前
 
     # -- the cycle ------------------------------------------------------- #
     def sequence(self, viewer, speed=1.0, hold=0.35, put_back=True, startup=False):
@@ -225,10 +285,10 @@ def main() -> int:
     ap.add_argument("--lift", type=float, default=0.06, help="lift height, m")
     ap.add_argument("--speed", type=float, default=1.0, help="2 = twice as slow")
     ap.add_argument("--live", action="store_true", help="step physics inside the window")
-    ap.add_argument("--startup", dest="startup", action="store_true", default=True,
-                    help="从垂落姿态开始（默认）")
+    ap.add_argument("--startup", dest="startup", action="store_true", default=False,
+                    help="从垂落姿态开始（实验性，见 docs）")
     ap.add_argument("--no-startup", dest="startup", action="store_false",
-                    help="跳过垂落，直接从桌面上方接近")
+                    help="跳过垂落（默认）")
     ap.add_argument("--hang", nargs=3, type=float, metavar=("X", "Y", "Z"),
                     help="垂落时手根的位置（米），覆盖默认值")
     ap.add_argument("--save", type=str, default=None, help="write the recorded joint trajectory to this .npz")
