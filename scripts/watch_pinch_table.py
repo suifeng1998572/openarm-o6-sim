@@ -6,12 +6,17 @@
     python scripts/watch_pinch_table.py --cube 50 --once
     python scripts/watch_pinch_table.py --save out\\pinch_traj.npz   # 导出关节轨迹
 
-窗口里的按键：
+窗口里的操作（MuJoCo 被动查看器）：
+    鼠标左键拖   旋转视角
+    鼠标右键拖   平移视角
+    滚轮         缩放
+    双击刚体     选中它（会在左边显示名字）
+    Ctrl+右键拖  施加外力（perturb，可以推一下手/方块）
+    左侧面板     Rendering（接触点、线框、阴影…）、Physics（重力、时间步）
+本脚本自己的键：
     空格  暂停 / 继续
-    r     重来
+    r     重来（跑完一轮或停在 --once 状态时按）
     q     退出（或者直接关窗口）
-
-鼠标：左键拖旋转、右键拖平移、滚轮缩放。
 
 这里写死了两条规矩，都是踩坑换来的（详见 docs/o6_pinch_geometry.md 第 4 节）：
 
@@ -403,22 +408,28 @@ def main() -> int:
         viewer.cam.elevation = -12
         demo.paused = lambda: state["pause"]
 
-        if args.live:                       # step physics in the window (may blow up)
-            if args.once:
-                demo.sequence(viewer, speed=args.speed, put_back=False, startup=args.startup)
-            else:
-                while viewer.is_running() and not state["quit"]:
-                    if state["restart"]:
-                        state["restart"] = False
-                        demo.reset()
-                    demo.sequence(viewer, speed=args.speed, startup=args.startup)
-        else:                               # replay the verified trajectory
+        def hold_until_key():
+            """停住不动，等 r（重来）或 q（退出）。"""
+            while viewer.is_running() and not state["quit"] and not state["restart"]:
+                mujoco.mj_step(demo.m, demo.d)
+                viewer.sync()
+                time.sleep(0.002)
+
+        if args.live:                       # 边算边显示（可能不稳定）
             while viewer.is_running() and not state["quit"]:
+                if state["restart"]:
+                    state["restart"] = False
+                    demo.reset()
+                demo.sequence(viewer, speed=args.speed, put_back=not args.once,
+                              startup=args.startup)
+                if args.once:
+                    hold_until_key()
+        else:                               # 回放录好的轨迹（稳）
+            while viewer.is_running() and not state["quit"]:
+                if state["restart"]:
+                    state["restart"] = False
                 for frame in traj:
-                    if not viewer.is_running() or state["quit"]:
-                        break
-                    if state["restart"]:
-                        state["restart"] = False
+                    if not viewer.is_running() or state["quit"] or state["restart"]:
                         break
                     while state["pause"]:
                         viewer.sync()
@@ -428,11 +439,7 @@ def main() -> int:
                     viewer.sync()
                     time.sleep(demo.m.opt.timestep)
                 if args.once:
-                    break
-        while viewer.is_running() and not state["quit"]:
-            mujoco.mj_step(demo.m, demo.d)
-            viewer.sync()
-            time.sleep(0.002)
+                    hold_until_key()
     return 0
 
 
